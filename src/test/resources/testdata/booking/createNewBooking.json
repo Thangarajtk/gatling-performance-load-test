@@ -1,0 +1,13 @@
+[
+  {
+    "firstname": "Test",
+    "lastname": "Name",
+    "totalprice": 100,
+    "depositpaid": true,
+    "bookingdates": {
+      "checkin": "2025-10-01",
+      "checkout": "2025-10-03"
+    },
+    "additionalneeds": "NA"
+  }
+]

@@ -1,0 +1,175 @@
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+
+  <modelVersion>4.0.0</modelVersion>
+
+  <groupId>io.gatling.demo</groupId>
+  <artifactId>gatling-java</artifactId>
+  <version>3.11.5</version>
+
+  <name>Gatling Load Testing Framework</name>
+  <description>A clean and simple Gatling framework for API load testing</description>
+
+  <properties>
+    <java.version>21</java.version>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+    <gatling.version>3.13.5</gatling.version>
+    <gatling-maven-plugin.version>4.11.0</gatling-maven-plugin.version>
+    <maven-compiler-plugin.version>3.13.0</maven-compiler-plugin.version>
+    <slf4j.version>2.0.16</slf4j.version>
+    <lombok.version>1.18.34</lombok.version>
+    <owner.version>1.0.12</owner.version>
+    <freemarker.version>2.3.33</freemarker.version>
+    <!-- Gatling simulation property to allow running a subset of simulations -->
+    <simulation.folder>src/test/java</simulation.folder>
+    <simulation.package>simulation</simulation.package>
+    <simulation.include/>
+  </properties>
+
+  <dependencies>
+    <!-- Gatling Core -->
+    <dependency>
+      <groupId>io.gatling.highcharts</groupId>
+      <artifactId>gatling-charts-highcharts</artifactId>
+      <version>${gatling.version}</version>
+      <scope>test</scope>
+    </dependency>
+
+    <!-- SLF4J API for logging -->
+    <dependency>
+      <groupId>org.slf4j</groupId>
+      <artifactId>slf4j-api</artifactId>
+      <version>${slf4j.version}</version>
+    </dependency>
+
+    <!-- SLF4J Simple implementation for runtime logging -->
+    <dependency>
+      <groupId>org.slf4j</groupId>
+      <artifactId>slf4j-simple</artifactId>
+      <version>${slf4j.version}</version>
+    </dependency>
+
+    <!-- OWNER library for typed configuration access -->
+    <dependency>
+      <groupId>org.aeonbits.owner</groupId>
+      <artifactId>owner</artifactId>
+      <version>${owner.version}</version>
+    </dependency>
+
+    <dependency>
+      <groupId>org.projectlombok</groupId>
+      <artifactId>lombok</artifactId>
+      <version>${lombok.version}</version>
+      <scope>provided</scope>
+    </dependency>
+
+    <dependency>
+      <groupId>org.freemarker</groupId>
+      <artifactId>freemarker</artifactId>
+      <version>${freemarker.version}</version>
+    </dependency>
+
+  </dependencies>
+
+  <build>
+    <plugins>
+      <!-- Maven Compiler Plugin -->
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-compiler-plugin</artifactId>
+        <version>${maven-compiler-plugin.version}</version>
+        <configuration>
+          <source>${java.version}</source>
+          <target>${java.version}</target>
+          <encoding>UTF-8</encoding>
+        </configuration>
+      </plugin>
+
+
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-clean-plugin</artifactId>
+        <configuration>
+          <failOnError>false</failOnError>
+        </configuration>
+      </plugin>
+
+      <!-- Gatling Maven Plugin - for running load tests -->
+      <plugin>
+        <groupId>io.gatling</groupId>
+        <artifactId>gatling-maven-plugin</artifactId>
+        <version>${gatling-maven-plugin.version}</version>
+        <executions>
+            <execution>
+                <phase>integration-test</phase>
+                <goals>
+                <goal>test</goal>
+                </goals>
+            </execution>
+        </executions>
+        <configuration>
+          <runMultipleSimulations>true</runMultipleSimulations>
+          <continueOnAssertionFailure>true</continueOnAssertionFailure>
+          <failOnError>false</failOnError>
+          <!-- Allow running a subset of simulations by passing -Dgatling.simulationIncludes="**/simulation.restfulbooker/*.class" -->
+          <includes>
+            <include>${simulation.include}</include>
+          </includes>
+        </configuration>
+      </plugin>
+
+      <!-- Exec Maven Plugin - for running performance report generator -->
+      <plugin>
+        <groupId>org.codehaus.mojo</groupId>
+        <artifactId>exec-maven-plugin</artifactId>
+        <version>3.5.0</version>
+        <executions>
+          <execution>
+            <id>generate-report</id>
+            <phase>verify</phase>
+            <goals>
+              <goal>java</goal>
+            </goals>
+          </execution>
+        </executions>
+        <configuration>
+          <mainClass>utils.ReportUtils</mainClass>
+        </configuration>
+      </plugin>
+    </plugins>
+  </build>
+
+  <profiles>
+    <profile>
+      <id>debug</id>
+      <build>
+        <plugins>
+          <plugin>
+            <groupId>io.gatling</groupId>
+            <artifactId>gatling-maven-plugin</artifactId>
+            <configuration>
+              <jvmArgs combine.children="append">
+                <jvmArg>-agentlib:jwp=transport=dt_socket,server=y,suspend=y,address=5005</jvmArg>
+              </jvmArgs>
+            </configuration>
+          </plugin>
+        </plugins>
+      </build>
+    </profile>
+
+    <profile>
+      <id>restfulbooker</id>
+      <properties>
+        <simulation.include>${simulation.package}.restfulbooker.*</simulation.include>
+      </properties>
+    </profile>
+
+    <profile>
+      <id>all</id>
+      <properties>
+        <simulation.include>${simulation.package}.*</simulation.include>
+      </properties>
+    </profile>
+
+  </profiles>
+</project>
