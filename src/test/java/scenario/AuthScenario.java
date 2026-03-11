@@ -1,5 +1,6 @@
 package scenario;
 
+import constants.Constants;
 import io.gatling.javaapi.core.ChainBuilder;
 import lombok.extern.slf4j.Slf4j;
 
@@ -7,82 +8,38 @@ import static io.gatling.javaapi.core.CoreDsl.*;
 import static io.gatling.javaapi.http.HttpDsl.*;
 
 /**
- * AuthScenario class responsible for authentication API calls.
- * Handles HTTP requests to obtain authentication tokens from the API.
+ * Authentication chain for the {@code /auth} endpoint.
+ *
+ * <p>On success, the token is saved to the Gatling session under
+ * {@link Constants#SESSION_AUTH_TOKEN} and stored in {@link TokenManager}
+ * for reuse across subsequent requests in the same scenario chain.
  */
 @Slf4j
 public class AuthScenario {
 
     /**
-     * Create authentication chain that calls /auth endpoint
-     * Saves token to session for use in subsequent requests
+     * Calls {@code POST /auth}, extracts the token from the response, saves it to
+     * the Gatling session as {@link Constants#SESSION_AUTH_TOKEN}, and stores it
+     * in {@link TokenManager}.
+     *
+     * @param username credential for the auth request body
+     * @param password credential for the auth request body
+     * @return a {@link ChainBuilder} that can be composed into any scenario
      */
     public static ChainBuilder authenticateAndGetToken(String username, String password) {
-        return exec(http("Authenticate")
-                .post("/auth")
-                .body(StringBody("{\n" +
-                        "\"username\" : \"" + username + "\",\n" +
-                        "\"password\" : \"" + password + "\"\n" +
-                        "}"))
-                .check(jmesPath("token").saveAs("authToken"))
-                .check(status().is(200)))
+        return exec(http(Constants.REQUEST_AUTHENTICATE)
+                .post(Constants.ENDPOINT_AUTH)
+                .body(StringBody(
+                        "{\"username\":\"" + username + "\",\"password\":\"" + password + "\"}"))
+                .check(status().is(200))
+                .check(jmesPath("token").saveAs(Constants.SESSION_AUTH_TOKEN)))
                 .exec(session -> {
-                    String token = session.getString("authToken");
-                    log.debug("Authentication successful, token obtained: {}", token != null);
-
-                    // Store token in TokenManager for reuse across scenarios
+                    String token = session.getString(Constants.SESSION_AUTH_TOKEN);
                     if (token != null) {
                         TokenManager.getInstance().setToken(token);
                     }
-
+                    log.debug("Auth token obtained: {}", token != null);
                     return session;
                 });
-    }
-
-    /**
-     * Authenticate without storing token in session
-     * Useful for standalone auth calls
-     */
-    public static ChainBuilder authenticateOnly(String username, String password) {
-        return exec(http("Authenticate")
-                .post("/auth")
-                .body(StringBody("{\n" +
-                        "\"username\" : \"" + username + "\",\n" +
-                        "\"password\" : \"" + password + "\"\n" +
-                        "}"))
-                .check(status().is(200)))
-                .exec(session -> {
-                    String token = session.getString("authToken");
-                    if (token != null) {
-                        TokenManager.getInstance().setToken(token);
-                        log.debug("Token stored in TokenManager");
-                    }
-                    return session;
-                });
-    }
-
-    /**
-     * Authenticate and save token to session variable for current request chain
-     * This keeps token in session scope while also storing in TokenManager
-     */
-    public static ChainBuilder authenticateWithSessionStorage(String username, String password) {
-        return authenticateAndGetToken(username, password);
-    }
-
-    /**
-     * Use stored token from TokenManager in header
-     * Call this after initial authentication to reuse token
-     */
-    public static ChainBuilder withStoredToken() {
-        return exec(session -> {
-            String token = TokenManager.getInstance().getToken();
-            if (token != null) {
-                log.debug("Using stored token from TokenManager");
-                return session.set("storedToken", token);
-            }
-            log.warn("No token available in TokenManager");
-            return session;
-        });
     }
 }
-

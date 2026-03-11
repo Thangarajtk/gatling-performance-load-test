@@ -1,5 +1,6 @@
 package scenario;
 
+import constants.Constants;
 import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -7,9 +8,15 @@ import lombok.extern.slf4j.Slf4j;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * TokenManager - Thread-safe token storage and management using AtomicReference.
- * Implements singleton pattern for centralized token management across scenarios.
- * Uses AtomicReference for lock-free thread-safe operations.
+ * Thread-safe singleton for auth token storage across concurrent virtual users.
+ *
+ * <p>Uses {@link AtomicReference} for lock-free reads and writes, avoiding
+ * synchronization overhead under high virtual-user concurrency.
+ *
+ * <p>Token expiry is governed by {@link Constants#TOKEN_EXPIRY_MS}.
+ *
+ * <p>Call {@link #reset()} in {@code before()} at the start of each simulation
+ * to ensure no stale token is carried over from a previous run.
  */
 @Slf4j
 @NoArgsConstructor(access = AccessLevel.PRIVATE)
@@ -17,23 +24,16 @@ public class TokenManager {
 
     private static volatile TokenManager instance;
 
-    // AtomicReference for thread-safe token storage
-    private final AtomicReference<String> tokenStorage = new AtomicReference<>(null);
+    private final AtomicReference<String> token     = new AtomicReference<>();
+    private final AtomicReference<Long>   timestamp = new AtomicReference<>(0L);
 
-    // AtomicReference for token timestamp
-    private final AtomicReference<Long> tokenTimestamp = new AtomicReference<>(0L);
-
-    private static final long TOKEN_EXPIRY_MS = 3600000; // 1 hour
-
-    /**
-     * Get singleton instance using double-checked locking
-     */
+    /** Returns the singleton instance, creating it on first call. */
     public static TokenManager getInstance() {
         if (instance == null) {
             synchronized (TokenManager.class) {
                 if (instance == null) {
                     instance = new TokenManager();
-                    log.debug("TokenManager singleton instance created");
+                    log.debug("TokenManager instance created");
                 }
             }
         }
@@ -41,119 +41,50 @@ public class TokenManager {
     }
 
     /**
-     * Set/store authentication token
-     * Thread-safe using AtomicReference
+     * Stores the token and records the current timestamp.
+     * Ignored if the supplied token is null or blank.
      */
     public void setToken(String token) {
-        if (token == null || token.isEmpty()) {
-            log.warn("Attempting to set null or empty token");
+        if (token == null || token.isBlank()) {
+            log.warn("Ignoring null/blank token");
             return;
         }
-
-        tokenStorage.set(token);
-        tokenTimestamp.set(System.currentTimeMillis());
-        log.debug("Token stored successfully");
+        this.token.set(token);
+        this.timestamp.set(System.currentTimeMillis());
+        log.debug("Token stored");
     }
 
     /**
-     * Get current authentication token
-     * Returns null if token is expired or not set
+     * Returns the stored token if it exists and has not expired, otherwise {@code null}.
+     * Clears the token automatically on expiry.
      */
     public String getToken() {
-        String token = tokenStorage.get();
-
-        if (token == null || token.isEmpty()) {
-            log.debug("No token available in TokenManager");
+        String stored = token.get();
+        if (stored == null || stored.isBlank()) {
             return null;
         }
-
-        if (isTokenExpired()) {
-            log.debug("Token has expired");
-            clearToken();
+        if (isExpired()) {
+            log.debug("Token expired — clearing");
+            reset();
             return null;
         }
-
-        log.debug("Returning valid stored token");
-        return token;
+        return stored;
     }
 
-    /**
-     * Get token without checking expiry
-     * Useful when you need the raw token value
-     */
-    public String getRawToken() {
-        return tokenStorage.get();
-    }
-
-    /**
-     * Check if token is currently cached and valid
-     */
+    /** Returns {@code true} if a non-expired token is currently held. */
     public boolean hasValidToken() {
-        String token = tokenStorage.get();
-        if (token == null || token.isEmpty()) {
-            return false;
-        }
-        return !isTokenExpired();
+        return token.get() != null && !token.get().isBlank() && !isExpired();
     }
 
-    /**
-     * Clear/remove stored token
-     * Thread-safe operation using AtomicReference
-     */
-    public void clearToken() {
-        tokenStorage.set(null);
-        tokenTimestamp.set(0L);
-        log.debug("Token cleared from TokenManager");
-    }
-
-    /**
-     * Check if token has expired based on timestamp
-     */
-    private boolean isTokenExpired() {
-        Long timestamp = tokenTimestamp.get();
-        if (timestamp == null || timestamp == 0) {
-            return true;
-        }
-        return System.currentTimeMillis() - timestamp > TOKEN_EXPIRY_MS;
-    }
-
-    /**
-     * Get token age in milliseconds
-     */
-    public long getTokenAge() {
-        Long timestamp = tokenTimestamp.get();
-        if (timestamp == null || timestamp == 0) {
-            return -1;
-        }
-        return System.currentTimeMillis() - timestamp;
-    }
-
-    /**
-     * Get remaining token validity in milliseconds
-     */
-    public long getTokenRemainingValidity() {
-        long age = getTokenAge();
-        if (age < 0) {
-            return 0;
-        }
-        long remaining = TOKEN_EXPIRY_MS - age;
-        return remaining > 0 ? remaining : 0;
-    }
-
-    /**
-     * Reset token manager to initial state
-     */
+    /** Clears the token and resets the timestamp. Call in {@code before()} between runs. */
     public void reset() {
-        tokenStorage.set(null);
-        tokenTimestamp.set(0L);
-        log.debug("TokenManager reset to initial state");
+        token.set(null);
+        timestamp.set(0L);
+        log.debug("TokenManager reset");
     }
 
-    /**
-     * Get token expiry time in milliseconds
-     */
-    public static long getTokenExpiryMs() {
-        return TOKEN_EXPIRY_MS;
+    private boolean isExpired() {
+        long ts = timestamp.get();
+        return ts == 0L || System.currentTimeMillis() - ts > Constants.TOKEN_EXPIRY_MS;
     }
 }
-

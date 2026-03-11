@@ -246,7 +246,7 @@
     <div class="nav-links">
         <a href="#summary">Summary</a>
         <a href="#simulations">Simulations</a>
-        <a href="#allrequests">All Requests</a>
+
     </div>
     <div class="nav-right">Generated: ${report.generatedAt} &nbsp;|&nbsp; v${report.reportVersion}</div>
 </nav>
@@ -322,7 +322,7 @@
             <div class="rc-head <#if sim.summary.overallStatus == "PASSED">pass-bg<#else>fail-bg</#if>">
                 <div>
                     <div class="rc-title">${sim.info.simulationName}</div>
-                    <div class="rc-id">${sim.info.runFolderName}</div>
+                    <div class="rc-id">${sim.info.startTime}</div>
                 </div>
                 <#if sim.summary.overallStatus == "PASSED">
                 <span class="pill ok">PASS</span>
@@ -355,7 +355,6 @@
                 <div class="sb-title">&#9654;&nbsp;${sim?index + 1}.&nbsp; ${sim.info.simulationName}</div>
                 <div class="sb-meta">
                     ${sim.info.className} &nbsp;|&nbsp; ${sim.info.startTime}
-                    &nbsp;|&nbsp; ${sim.info.runFolderName}
                 </div>
             </div>
             <#if sim.summary.overallStatus == "PASSED">
@@ -367,18 +366,12 @@
 
         <!-- simulation metadata -->
         <div class="info-grid">
-            <div class="ii"><span class="ii-lbl">Simulation Class</span>
-                <span class="ii-val">${sim.info.className}</span></div>
-            <div class="ii"><span class="ii-lbl">Run Folder</span>
-                <span class="ii-val" style="font-family:'Courier New',monospace;font-size:.76rem;">${sim.info.runFolderName}</span></div>
-            <div class="ii"><span class="ii-lbl">Framework</span>
-                <span class="ii-val">${sim.info.frameworkVersion}</span></div>
             <div class="ii"><span class="ii-lbl">Start Time</span>
                 <span class="ii-val">${sim.info.startTime}</span></div>
-            <div class="ii"><span class="ii-lbl">Mean Req/sec (global)</span>
+            <div class="ii"><span class="ii-lbl">Simulation Class</span>
+                <span class="ii-val">${sim.info.className}</span></div>
+            <div class="ii"><span class="ii-lbl">Mean Req/sec</span>
                 <span class="ii-val">${sim.globalMetrics.meanReqPerSec}</span></div>
-            <div class="ii"><span class="ii-lbl">Stats Source</span>
-                <span class="ii-val" style="font-family:'Courier New',monospace;font-size:.76rem;">${sim.info.statsPath}</span></div>
         </div>
 
         <!-- global response-time metrics strip -->
@@ -530,67 +523,6 @@
     </div>
     </#list>
 
-    <!-- ═══ CONSOLIDATED ALL-REQUESTS TABLE ═══ -->
-    <div id="allrequests" class="sec-title">All Requests — Consolidated Metrics</div>
-    <div class="tbl-wrap" style="overflow-x:auto;">
-        <table>
-            <thead>
-                <tr>
-                    <th>#</th>
-                    <th>Simulation</th>
-                    <th>Request Name</th>
-                    <th>Method</th>
-                    <th>Status</th>
-                    <th class="th-r">Total</th>
-                    <th class="th-r">OK</th>
-                    <th class="th-r">KO</th>
-                    <th class="th-r">Min (ms)</th>
-                    <th class="th-r">p50 (ms)</th>
-                    <th class="th-r">p75 (ms)</th>
-                    <th class="th-r">p95 (ms)</th>
-                    <th class="th-r">p99 (ms)</th>
-                    <th class="th-r">Max (ms)</th>
-                    <th class="th-r">Mean (ms)</th>
-                    <th class="th-r">Std Dev</th>
-                    <th class="th-r">Req/s</th>
-                    <th>Pass Rate</th>
-                </tr>
-            </thead>
-            <tbody>
-                <#list allRequests as req>
-                <tr>
-                    <td style="color:var(--muted);font-size:.7rem;">${req?index + 1}</td>
-                    <td style="font-size:.73rem;max-width:150px;">${req.simulationName}</td>
-                    <td><strong>${req.name}</strong></td>
-                    <td><span class="pill info">${req.method}</span></td>
-                    <td>
-                        <#if req.status == "PASS"><span class="pill ok">PASS</span>
-                        <#else><span class="pill fail">FAIL</span></#if>
-                    </td>
-                    <td class="td-r">${req.totalCount}</td>
-                    <td class="td-r" style="color:var(--success);font-weight:700;">${req.okCount}</td>
-                    <td class="td-r" style="color:var(--danger);font-weight:700;">${req.koCount}</td>
-                    <td class="td-r">${req.minResponseTime}</td>
-                    <td class="td-r" style="font-weight:700;">${req.p50}</td>
-                    <td class="td-r">${req.p75}</td>
-                    <td class="td-r" style="color:var(--warn);font-weight:600;">${req.p95}</td>
-                    <td class="td-r" style="color:var(--danger);font-weight:600;">${req.p99}</td>
-                    <td class="td-r" style="color:var(--danger);font-weight:700;">${req.maxResponseTime}</td>
-                    <td class="td-r">${req.meanResponseTime}</td>
-                    <td class="td-r" style="color:var(--muted);">${req.stdDev}</td>
-                    <td class="td-r">${req.meanReqPerSec}</td>
-                    <td style="min-width:100px;">
-                        <div style="font-size:.73rem;">${req.passRate}%</div>
-                        <div class="prog">
-                            <div class="prog-b <#if (req.passRate?number >= 90)>ok<#elseif (req.passRate?number >= 60)>warn<#else>fail</#if>"
-                                 style="width:${req.passRate}%"></div>
-                        </div>
-                    </td>
-                </tr>
-                </#list>
-            </tbody>
-        </table>
-    </div>
 
     <div class="page-footer">
         <div>Performance Engineering &nbsp;|&nbsp; Apache FreeMarker</div>

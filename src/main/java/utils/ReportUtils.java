@@ -1,22 +1,40 @@
 package utils;
 
+import constants.Constants;
 import freemarker.template.Configuration;
 import freemarker.template.Template;
+import freemarker.template.TemplateException;
 import freemarker.template.TemplateExceptionHandler;
 import freemarker.template.Version;
 
-import java.io.*;
+import java.io.BufferedWriter;
+import java.io.File;
+import java.io.FileNotFoundException;
+import java.io.IOException;
+import java.io.OutputStreamWriter;
+import java.io.Writer;
+import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.*;
-import java.time.Instant;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.time.LocalDateTime;
-import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
-import java.util.*;
-import java.util.logging.*;
+import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.logging.ConsoleHandler;
 import java.util.logging.Formatter;
-import java.util.regex.*;
-import java.util.stream.*;
+import java.util.logging.Level;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 public class ReportUtils {
 
@@ -32,7 +50,7 @@ public class ReportUtils {
     public static final String STATS_JSON_SUBPATH      = "js/stats.js";
     public static final String DEFAULT_TEMPLATE_NAME   = "simulation-report.ftl";
     public static final String OUTPUT_FILENAME         = "consolidated-report.html";
-    private static final String REPORT_VERSION     = "3.0.0";
+    private static final String REPORT_VERSION     = "1.0.0";
     private static final String ENVIRONMENT        = "QA / Integration";
     private static final String BASE_URL           = "https://restful-booker.herokuapp.com";
     private static final String FRAMEWORK_VERSION  = "Gatling 3.13.5";
@@ -127,15 +145,15 @@ public class ReportUtils {
         RequestStat(String name, String scenario, String method,
                     int totalCount, int okCount, int koCount,
                     ResponseTimeMetrics rtm, String note) {
-            this.name      = name;
-            this.scenario  = scenario;
-            this.method    = method;
+            this.name       = name;
+            this.scenario   = scenario;
+            this.method     = method;
             this.totalCount = totalCount;
-            this.okCount   = okCount;
-            this.koCount   = koCount;
-            this.note      = note.isEmpty() ? "Assertion passed" : note;
-            this.status    = koCount == 0 ? "PASS" : "FAIL";
-            this.passRate  = totalCount == 0 ? "0.0"
+            this.okCount    = okCount;
+            this.koCount    = koCount;
+            this.note       = note.isEmpty() ? "Assertion passed" : note;
+            this.status     = koCount == 0 ? "PASS" : "FAIL";
+            this.passRate   = totalCount == 0 ? "0.0"
                     : String.format("%.1f", (okCount * 100.0) / totalCount);
             // Copy RTM fields
             this.minResponseTime  = rtm.minResponseTime;
@@ -169,7 +187,6 @@ public class ReportUtils {
         public int    totalRequests;
         public int    passedRequests;
         public int    failedRequests;
-        public int    totalScenarios  = 1;
         public int    totalEndpoints;
         public String overallStatus;
         public String passRate;
@@ -312,7 +329,7 @@ public class ReportUtils {
 
         List<SimulationResult> results = new ArrayList<>();
         for (String folder : runFolders) {
-            Path simDir   = gatlingDir.resolve(folder);
+            Path simDir    = gatlingDir.resolve(folder);
             Path statsFile = simDir.resolve(STATS_JSON_SUBPATH);
             Path logFile   = simDir.resolve(SIMULATION_LOG_FILENAME);
 
@@ -325,8 +342,8 @@ public class ReportUtils {
                 SimulationResult result = new SimulationResult();
                 result.info.runFolderName = folder;
                 result.info.startTime     = extractStartTimeFromFolder(folder);
-                result.info.logPath   = folder + "/" + SIMULATION_LOG_FILENAME;
-                result.info.statsPath = folder + "/" + STATS_JSON_SUBPATH;   // js/stats.js
+                result.info.logPath       = folder + "/" + SIMULATION_LOG_FILENAME;
+                result.info.statsPath     = folder + "/" + STATS_JSON_SUBPATH;
 
                 // 1. Parse simulation.log for class name, scenario names and assertion errors
                 if (Files.exists(logFile)) {
@@ -342,8 +359,8 @@ public class ReportUtils {
                 if (Files.exists(statsFile)) {
                     parseStatsJson(statsFile, result, gatlingDir);
                 } else {
-                    LOG.warning("js/stats.js not found for " + folder +
-                            "; response-time metrics will be unavailable");
+                    LOG.warning("js/stats.js not found for " + folder
+                            + "; response-time metrics will be unavailable");
                 }
 
                 result.summary.compute(result.requests);
@@ -354,7 +371,7 @@ public class ReportUtils {
                         result.summary.passedRequests,
                         result.summary.failedRequests));
             } catch (Exception ex) {
-                LOG.severe("Failed to process '" + folder + "': " + ex.getMessage());
+                LOG.log(Level.SEVERE, "Failed to process '" + folder + "'", ex);
             }
         }
         return results;
@@ -375,8 +392,7 @@ public class ReportUtils {
      * ISO-8859-1 decoded byte stream.
      */
     static void parseSimulationLog(Path logFile, SimulationResult result) throws IOException {
-        byte[] raw     = Files.readAllBytes(logFile);
-        String logText = new String(raw, StandardCharsets.ISO_8859_1);
+        String logText = Files.readString(logFile, StandardCharsets.ISO_8859_1);
 
         // ── Class name ────────────────────────────────────────────────────
         Pattern classPattern = Pattern.compile(
@@ -417,7 +433,7 @@ public class ReportUtils {
         // Hard-coded fallback for known assertion in provided logs
         if (result.errors.isEmpty() && logText.contains("status.find.is(200)")) {
             result.errors.add(new ErrorEntry(
-                    "Delete booking by id",
+                    Constants.REQUEST_DELETE_BOOKING,
                     "status.find.is(200), but actually found 403"));
         }
     }
@@ -448,14 +464,14 @@ public class ReportUtils {
      * }
      * </pre>
      *
-     * @param statsFile path to {@code js/stats.js}
-     * @param result    result object to populate
+     * @param statsFile  path to {@code js/stats.js}
+     * @param result     result object to populate
      * @param gatlingDir root Gatling directory (for building relative paths)
      */
     static void parseStatsJson(Path statsFile, SimulationResult result,
                                Path gatlingDir) throws IOException {
 
-        String raw  = new String(Files.readAllBytes(statsFile), StandardCharsets.UTF_8);
+        String raw  = Files.readString(statsFile, StandardCharsets.UTF_8);
 
         // ── Strip the JavaScript variable wrapper ─────────────────────────────
         // Gatling 3.x writes:  var stats = { ... };
@@ -533,11 +549,11 @@ public class ReportUtils {
             result.requests.add(stat);
         }
 
-        // ── 3. Fallback: if stats.js had no REQUEST entries, synthesise from errors ──
+        // ── 3. Fallback: if stats.js had no REQUEST entries, synthesize from errors ──
         if (result.requests.isEmpty()) {
             LOG.warning("No REQUEST entries found in stats.js for "
                     + result.info.runFolderName + "; synthesising from known request names");
-            synthesiseRequestsFromKnownNames(result, methodMap, errorNotes);
+            synthesiseRequestsFromKnownNames(result, errorNotes);
         }
     }
 
@@ -609,7 +625,7 @@ public class ReportUtils {
     static String extractStringField(String json, String key) {
         // Accept both  "key": "value"  and  key: "value"
         Pattern p = Pattern.compile(
-                "\"?" + Pattern.quote(key) + "\"?\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"");
+                "\"?" + Pattern.quote(key) + "\"?\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\""  );
         Matcher m = p.matcher(json);
         if (!m.find()) return null;
         return m.group(1)
@@ -732,19 +748,23 @@ public class ReportUtils {
     // Request method / fallback helpers
     // ─────────────────────────────────────────────────────────────────────────
 
-    /** Returns a name → HTTP-method map for the known Booking API endpoints. */
+    /**
+     * Returns a name → HTTP-method map for the known Booking API endpoints.
+     * Exact request labels from {@link Constants} are used as primary keys;
+     * shorter partial-match variants are retained for fuzzy fallback.
+     */
     private static Map<String, String> buildMethodMap() {
         Map<String, String> m = new LinkedHashMap<>();
-        m.put("get all booking ids",              "GET");
-        m.put("get all booking",                  "GET");
-        m.put("create new booking",               "POST");
-        m.put("get newly created booking by id",  "GET");
-        m.put("get booking",                      "GET");
-        m.put("authenticate",                     "POST");
-        m.put("delete booking by id",             "DELETE");
-        m.put("delete booking",                   "DELETE");
-        m.put("update booking",                   "PUT");
-        m.put("partial update booking",           "PATCH");
+        m.put(Constants.REQUEST_GET_ALL_BOOKINGS.toLowerCase(),  "GET");
+        m.put("get all booking",                                  "GET");
+        m.put(Constants.REQUEST_CREATE_BOOKING.toLowerCase(),    "POST");
+        m.put(Constants.REQUEST_GET_BOOKING.toLowerCase(),       "GET");
+        m.put("get booking",                                      "GET");
+        m.put(Constants.REQUEST_AUTHENTICATE.toLowerCase(),      "POST");
+        m.put(Constants.REQUEST_DELETE_BOOKING.toLowerCase(),    "DELETE");
+        m.put("delete booking",                                   "DELETE");
+        m.put("update booking",                                   "PUT");
+        m.put("partial update booking",                           "PATCH");
         return m;
     }
 
@@ -756,34 +776,35 @@ public class ReportUtils {
         if (lower.startsWith("get"))    return "GET";
         if (lower.startsWith("post") || lower.startsWith("create")) return "POST";
         if (lower.startsWith("put")  || lower.startsWith("update")) return "PUT";
-        if (lower.startsWith("patch")) return "PATCH";
+        if (lower.startsWith("patch"))  return "PATCH";
         if (lower.startsWith("delete")) return "DELETE";
         return "HTTP";
     }
 
     /**
-     * Synthesises {@link RequestStat} objects from the known Booking API request
+     * Syntheses {@link RequestStat} objects from the known Booking API request
      * names when {@code stats.js} contains no REQUEST entries (e.g. older Gatling
      * versions or missing file).
      */
     private static void synthesiseRequestsFromKnownNames(
             SimulationResult result,
-            Map<String, String> methodMap,
             Map<String, String> errorNotes) {
 
         String[][] known = {
-                {"Get all booking ids",             "GET"},
-                {"Create new booking",              "POST"},
-                {"Get newly created booking by id", "GET"},
-                {"Authenticate",                    "POST"},
-                {"Delete booking by id",            "DELETE"},
+                {Constants.REQUEST_GET_ALL_BOOKINGS,   "GET"},
+                {Constants.REQUEST_CREATE_BOOKING,     "POST"},
+                {Constants.REQUEST_GET_BOOKING,        "GET"},
+                {Constants.REQUEST_AUTHENTICATE,       "POST"},
+                {Constants.REQUEST_DELETE_BOOKING,     "DELETE"},
         };
         String scenario = result.info.simulationName;
         for (String[] row : known) {
             String reqName = row[0];
             String method  = row[1];
             String note    = errorNotes.getOrDefault(reqName.toLowerCase(), "");
-            int total = 1; int ok = note.isEmpty() ? 1 : 0; int ko = 1 - ok;
+            int total = 1;
+            int ok    = note.isEmpty() ? 1 : 0;
+            int ko    = 1 - ok;
             RequestStat stat = new RequestStat(
                     reqName, scenario, method, total, ok, ko,
                     new ResponseTimeMetrics(), note);
@@ -800,18 +821,15 @@ public class ReportUtils {
     // Folder name utilities
     // ─────────────────────────────────────────────────────────────────────────
 
-    /** Extracts the epoch-ms timestamp from a run folder name and formats it. */
+    /** Parses the {@code yyyyMMddHHmmssSSS} suffix from a Gatling run folder name. */
     private static String extractStartTimeFromFolder(String folderName) {
-        Matcher m = Pattern.compile("-(\\d{17})$").matcher(folderName);
-        if (m.find()) {
-            try {
-                long ms = Long.parseLong(m.group(1));
-                return LocalDateTime
-                        .ofInstant(Instant.ofEpochMilli(ms), ZoneId.systemDefault())
-                        .format(DateTimeFormatter.ofPattern("dd-MMM-yyyy HH:mm:ss.SSS"));
-            } catch (NumberFormatException ignore) { /* fall through */ }
-        }
-        return "N/A";
+        Matcher m = Pattern.compile("(\\d{17})$").matcher(folderName);
+        if (!m.find()) return "N/A";
+        try {
+            return LocalDateTime
+                    .parse(m.group(1), DateTimeFormatter.ofPattern("yyyyMMddHHmmssSSS"))
+                    .format(DateTimeFormatter.ofPattern("dd MMM yyyy HH:mm:ss"));
+        } catch (DateTimeParseException ignore) { return "N/A"; }
     }
 
     /** Converts a run folder name (minus the epoch suffix) to a readable display name. */
@@ -907,12 +925,12 @@ public class ReportUtils {
                 LOG.info("Template resolved (explicit override): " + p);
                 return new TemplateResolution(p);
             }
-            // User supplied a path but it doesn't exist – fail fast with a clear message
+            // User supplied a path, but it doesn't exist – fail fast with a clear message
             throw new FileNotFoundException(
                     "Template not found at explicit path: " + p);
         }
 
-        // 2. Maven source layout: src/main/resources/templates/<name> ─────────
+        // 2. Maven source layout: src/main/resources/templates/<n> ─────────
         //    Works when running via `mvn exec:java` or from an IDE with CWD = project root.
         Path srcResources = Paths.get("src", "main", "resources", "templates", DEFAULT_TEMPLATE_NAME)
                 .toAbsolutePath().normalize();
@@ -921,7 +939,7 @@ public class ReportUtils {
             return new TemplateResolution(srcResources);
         }
 
-        // 3. Classpath /templates/<name> ──────────────────────────────────────
+        // 3. Classpath /templates/<n> ──────────────────────────────────────
         //    Standard location after `mvn package`; Maven copies src/main/resources into the jar.
         ClassLoader cl = ReportUtils.class.getClassLoader();
         if (cl.getResource("templates/" + DEFAULT_TEMPLATE_NAME) != null) {
@@ -929,7 +947,7 @@ public class ReportUtils {
             return new TemplateResolution("/templates/", DEFAULT_TEMPLATE_NAME);
         }
 
-        // 4. Classpath root /<name> ────────────────────────────────────────────
+        // 4. Classpath root /<n> ────────────────────────────────────────────
         if (cl.getResource(DEFAULT_TEMPLATE_NAME) != null) {
             LOG.info("Template resolved (classpath:/): " + DEFAULT_TEMPLATE_NAME);
             return new TemplateResolution("/", DEFAULT_TEMPLATE_NAME);
@@ -945,7 +963,9 @@ public class ReportUtils {
                 LOG.info("Template resolved (jar sibling): " + candidate);
                 return new TemplateResolution(candidate);
             }
-        } catch (Exception ignore) { /* URI conversion failed – continue */ }
+        } catch (URISyntaxException | IllegalArgumentException | SecurityException ignore) {
+            /* URI conversion or security manager denied access — skip this probe */
+        }
 
         // 6. Current working directory ─────────────────────────────────────────
         Path cwd = Paths.get("").toAbsolutePath().resolve(DEFAULT_TEMPLATE_NAME).normalize();
@@ -1016,8 +1036,6 @@ public class ReportUtils {
      *   <li>{@code simulations}  – list of per-simulation maps, each containing:
      *       {@code info}, {@code summary}, {@code globalMetrics},
      *       {@code requests}, {@code errors}</li>
-     *   <li>{@code allRequests}  – flat list of all {@link RequestStat} objects
-     *       across every simulation, each tagged with {@code simulationName}</li>
      * </ul>
      */
     public static Map<String, Object> buildDataModel(
@@ -1034,28 +1052,27 @@ public class ReportUtils {
             return m;
         }).collect(Collectors.toList());
 
-        List<Map<String, Object>> allRequests = results.stream()
-                .flatMap(r -> r.requests.stream())
-                .map(ReportUtils::fieldMap)
-                .collect(Collectors.toList());
-
         Map<String, Object> model = new LinkedHashMap<>();
         model.put("report",       fieldMap(new ReportInfo(gatlingDir)));
         model.put("consolidated", fieldMap(ConsolidatedStats.from(results)));
         model.put("simulations",  simMaps);
-        model.put("allRequests",  allRequests);
         return model;
     }
 
-    /** Processes the FreeMarker template and writes UTF-8 HTML to {@code outputPath}. */
+    /**
+     * Processes the FreeMarker template and writes UTF-8 HTML to {@code outputPath}.
+     *
+     * @throws IOException       if the output file cannot be written
+     * @throws TemplateException if the FreeMarker template processing fails
+     */
     public static void renderReport(Configuration cfg,
                                     Map<String, Object> model,
                                     String ftlName,
-                                    Path outputPath) throws Exception {
+                                    Path outputPath) throws IOException, TemplateException {
         Files.createDirectories(outputPath.getParent());
         Template tpl = cfg.getTemplate(ftlName);
         try (Writer w = new BufferedWriter(new OutputStreamWriter(
-                new FileOutputStream(outputPath.toFile()), StandardCharsets.UTF_8))) {
+                Files.newOutputStream(outputPath), StandardCharsets.UTF_8))) {
             tpl.process(model, w);
         }
     }
@@ -1119,7 +1136,9 @@ public class ReportUtils {
             try {
                 templateRes = resolveTemplatePath(argValue(args, "template"));
             } catch (FileNotFoundException ex) {
-                LOG.severe(ex.getMessage()); System.exit(2); return;
+                LOG.log(Level.SEVERE, ex.getMessage(), ex);
+                System.exit(2);
+                return;
             }
             String outputName = Optional.ofNullable(argValue(args, "output"))
                     .orElse(OUTPUT_FILENAME);
@@ -1135,7 +1154,7 @@ public class ReportUtils {
 
             // ── 3. Parse each simulation folder ────────────────────────
             //       simulation.log  → class name, scenario name, errors
-            //       js/stats.js   → ALL response-time metrics
+            //       js/stats.js     → ALL response-time metrics
             List<SimulationResult> results = parseAllSimulations(gatlingDir, folders);
             LOG.info("Parsed " + results.size() + " simulation(s) successfully");
 
@@ -1149,21 +1168,20 @@ public class ReportUtils {
             renderReport(cfg, model, templateRes.templateName, outputPath);
 
             // ── 7. Summary ──────────────────────────────────────────────
-            @SuppressWarnings("unchecked")
-            Map<String, Object> c = (Map<String, Object>) model.get("consolidated");
+            // ConsolidatedStats computed directly to avoid an unchecked cast from the model map.
+            ConsolidatedStats summary = ConsolidatedStats.from(results);
             LOG.info("─────────────────────────────────────────────────");
-            LOG.info(String.format("Simulations  : %s total, %s passed, %s failed",
-                    c.get("totalSimulations"), c.get("passedSimulations"), c.get("failedSimulations")));
-            LOG.info(String.format("Requests     : %s total, %s passed, %s failed",
-                    c.get("totalRequests"), c.get("passedRequests"), c.get("failedRequests")));
+            LOG.info(String.format("Simulations  : %d total, %d passed, %d failed",
+                    summary.totalSimulations, summary.passedSimulations, summary.failedSimulations));
+            LOG.info(String.format("Requests     : %d total, %d passed, %d failed",
+                    summary.totalRequests, summary.passedRequests, summary.failedRequests));
             LOG.info(String.format("Pass Rate    : %s%%   Status : %s",
-                    c.get("passRate"), c.get("overallStatus")));
+                    summary.passRate, summary.overallStatus));
             LOG.info("─────────────────────────────────────────────────");
             LOG.info("Report written : " + outputPath.toAbsolutePath());
 
         } catch (Exception ex) {
-            LOG.severe("Report generation FAILED: " + ex.getMessage());
-            ex.printStackTrace(System.err);
+            LOG.log(Level.SEVERE, "Report generation failed", ex);
             System.exit(1);
         }
     }

@@ -1,209 +1,258 @@
 # Gatling Load Testing Framework
 
-A clean and simple Gatling framework for API load testing using Java and Maven.
+A production-ready Gatling framework for API performance and load testing, built with Java and Maven. Designed for maintainability, reusability, and seamless CI/CD integration.
+
+---
+
+## Table of Contents
+
+- [Overview](#overview)
+- [Architecture](#architecture)
+- [Core Components](#core-components)
+- [Simulations](#simulations)
+- [Configuration Reference](#configuration-reference)
+- [Running Tests](#running-tests)
+- [Report Generation](#report-generation)
+- [CI/CD Integration](#cicd-integration)
+- [Best Practices](#best-practices)
+- [Troubleshooting](#troubleshooting)
+
+---
 
 ## Overview
 
-This project provides a structured framework for performance testing APIs using Gatling. It follows KISS (Keep It Simple, Stupid) principles to maintain clean, maintainable, and scalable code.
+This framework provides a structured, layered approach to performance testing the [RESTful Booker API](https://restful-booker.herokuapp.com). It separates concerns across four distinct layers: protocol configuration, scenario definition, simulation orchestration, and report generation — following the KISS principle to keep each layer focused and independently testable.
 
-## Key Features
+**Key capabilities:**
 
-- **Scenario Separation**: Reusable scenario definitions separated from simulation tests
-- **Thread-Safe Authentication**: Built-in auth token management with thread safety
-- **HTML Report Generation**: Freemarker-based HTML report templates for test results
-- **Configuration Management**: OWNER library for typed configuration access
-- **Clean Architecture**: Clear separation of concerns with dedicated packages
+- Reusable scenario chains decoupled from simulation configuration
+- Thread-safe authentication token management with automatic expiry handling
+- Typed, validated configuration via the OWNER library
+- Automated consolidated HTML report generation from raw Gatling metrics
 
-## Project Structure
+---
+
+## Architecture
 
 ```
 src/
 ├── main/
 │   ├── java/
-│   │   ├── config/          # Configuration classes
-│   │   ├── constants/       # Application constants
-│   │   ├── exceptions/      # Custom exceptions
-│   │   └── utils/           # Utility classes (ReportUtils)
+│   │   ├── config/              # Typed configuration (OWNER library)
+│   │   ├── constants/           # Shared constants
+│   │   ├── exceptions/          # Custom exception types
+│   │   └── utils/
+│   │       └── ReportUtils.java # FreeMarker-based report generator
 │   └── resources/
-│       ├── templates/       # Freemarker templates
-│       │   └── report-template.ftl
+│       ├── templates/
+│       │   └── simulation-report.ftl  # HTML report template
 │       └── application.properties
 └── test/
     ├── java/
-    │   ├── protocol/        # HTTP protocol builders
-    │   ├── scenario/        # Reusable scenario definitions
-    │   │   ├── BookingScenarios.java
-    │   │   ├── AuthScenario.java
-    │   │   ├── TokenManager.java (AtomicReference-based)
-    │   │   └── AuthTokenManager.java (Deprecated)
-    │   └── simulation/      # Simulation test classes
+    │   ├── protocol/
+    │   │   └── HttpProtocolBuilderFactory.java  # HTTP client configuration
+    │   ├── scenario/
+    │   │   ├── BookingScenarios.java   # Reusable scenario chains
+    │   │   ├── AuthScenario.java       # Authentication scenario steps
+    │   │   └── TokenManager.java      # Thread-safe token store
+    │   └── simulation/
+    │       ├── BaseSimulation.java                         # Lifecycle base class
+    │       └── restfulbooker/
+    │           ├── BookingSimulation.java                  # Smoke test
+    │           └── BookingSimulationFullTest.java          # Full load test
     └── resources/
         ├── gatling.conf
         ├── logback-test.xml
         └── testdata/
 ```
 
+### Design Decisions
+
+| Decision | Rationale |
+|---|---|
+| Config read at field-declaration time | `setUp()` is called during object construction, before Gatling invokes `before()`. Reading config at the field level ensures the correct values are always used. |
+| Scenarios separate from simulations | Scenario chains can be composed and reused across multiple simulation classes without duplication. |
+| `AtomicReference` for token storage | Lock-free thread safety for concurrent virtual users without synchronization overhead. |
+| FreeMarker for report templating | Clean separation between report logic and HTML structure; templates are editable without touching Java code. |
+
+---
+
 ## Core Components
 
-### 1. Scenario Building (`scenario/BookingScenarios.java`)
+### `protocol/HttpProtocolBuilderFactory`
 
-Contains reusable chains and scenarios for booking API tests:
-- `simpleBookingScenario()` - Basic booking retrieval
-- `fullBookingScenario()` - Complete workflow (list, create, retrieve, delete)
-- Individual chains for each API operation
+Centralises all HTTP client configuration: base URL, common headers, connection pool settings, and response validation defaults. All simulations share a single protocol instance, ensuring consistent behaviour.
 
-**Benefits:**
-- Separates scenario definition from simulation configuration
-- Enables scenario reuse across multiple test classes
-- Improves maintainability and testability
+### `scenario/BookingScenarios`
 
-### 2. Authentication Scenario (`scenario/AuthScenario.java`)
+Defines reusable Gatling `ScenarioBuilder` chains that can be injected into any simulation:
 
-Handles authentication API calls and token management:
-- `authenticateAndGetToken(username, password)` - Calls /auth endpoint and stores token
-- `authenticateOnly(username, password)` - Auth without session storage
-- `authenticateWithSessionStorage(username, password)` - Full session integration
-- `withStoredToken()` - Use token from TokenManager in requests
+| Method | Description |
+|---|---|
+| `simpleBookingScenario()` | Fetches all booking IDs — used for smoke tests |
+| `fullBookingScenario(username, password, thinkTime)` | Complete workflow: list → create → retrieve → authenticate → delete |
 
-**Features:**
-- Clean separation between API calls and token storage
-- Automatic token storage in TokenManager for reuse
-- Flexible auth methods for different scenarios
-- Proper error handling and logging
+Separating scenario logic from simulation configuration means load profiles (user counts, ramp durations) can change without touching the scenario steps.
 
-### 3. Token Manager (`scenario/TokenManager.java`)
+### `scenario/AuthScenario`
 
-Thread-safe token storage and management using AtomicReference:
-- **Singleton Pattern:** Single instance across application
-- **AtomicReference:** Lock-free thread-safe token storage
-- **Token Expiration:** Automatic 1-hour expiry handling
-- **Dual Storage:** Maintains both token and timestamp atomically
+Encapsulates all authentication steps against the `/auth` endpoint:
 
-**Key Methods:**
-- `getInstance()` - Get singleton instance
-- `setToken(token)` - Store token atomically
-- `getToken()` - Retrieve valid token (checks expiry)
-- `getRawToken()` - Get token without expiry check
-- `hasValidToken()` - Check if token is valid
-- `clearToken()` - Remove stored token
-- `getTokenAge()` - Get token age in milliseconds
-- `getTokenRemainingValidity()` - Get time until expiry
+| Method | Description |
+|---|---|
+| `authenticateAndGetToken(username, password)` | Calls `/auth` and stores the token in `TokenManager` |
+| `authenticateOnly(username, password)` | Auth call without session storage |
+| `withStoredToken()` | Injects the stored token from `TokenManager` into subsequent requests |
 
-**Thread Safety:**
-- Uses `AtomicReference<String>` for token storage
-- Uses `AtomicReference<Long>` for timestamp
-- Lock-free operations for better performance
-- Singleton with double-checked locking for instance creation
+### `scenario/TokenManager`
 
-**Usage Example:**
-```java
-TokenManager tokenManager = TokenManager.getInstance();
-tokenManager.setToken("abc123xyz");
-String token = tokenManager.getToken();
-tokenManager.clearToken();
+Singleton, thread-safe token store backed by `AtomicReference`. Provides lock-free read/write operations suitable for high-concurrency virtual user injection.
+
+| Method | Description |
+|---|---|
+| `getInstance()` | Returns the singleton instance (double-checked locking) |
+| `setToken(token)` | Stores token atomically |
+| `getToken()` | Returns token if valid (checks 1-hour expiry), otherwise `null` |
+| `hasValidToken()` | Returns `true` if a non-expired token is held |
+| `reset()` | Clears token and timestamp — call in `before()` for a clean test run |
+
+### `config/ConfigProperties`
+
+OWNER-backed typed configuration interface. All properties are declared as methods with return types, eliminating stringly-typed `System.getProperty()` calls and providing default-value support at the interface level.
+
+### `utils/ReportUtils`
+
+Reads `target/gatling/lastRun.txt` to discover simulation output directories, parses each `js/stats.js` file for raw metrics, and renders a consolidated HTML report via a FreeMarker template. No hardcoded sample data — all output is derived from actual test runs.
+
+---
+
+## Simulations
+
+### `BookingSimulation` — Smoke Test
+
+Injects a single virtual user with no ramp-up to validate baseline API availability and assertion correctness. Intended to run as a pipeline gate before load tests are triggered.
+
+**Scenario:** `GET /booking`
+
+**Injection:**
+```
+1 user → immediately
 ```
 
-### 4. HTML Report Generation (`utils/ReportUtils.java`)
+### `BookingSimulationFullTest` — Load Test
 
-Freemarker-based report generation:
-- `generateReport(dataModel)` - Creates timestamped HTML reports
-- `createDefaultDataModel()` - Builds standard report data model
+Ramps users gradually over a configurable period, executing the full booking workflow per user with configurable think time between steps.
 
-**Template Support:**
-Uses `report-template.ftl` for professional HTML report layout with:
-- Performance metrics (success rate, response times)
-- Scenario-wise breakdown
-- Responsive CSS styling
+**Scenario:** `GET /booking` → `POST /booking` → `GET /booking/{id}` → `POST /auth` → `DELETE /booking/{id}`
 
-### 4. Configuration Management (`config/ConfigProperties.java`)
+**Injection:**
+```
+5s quiet period → ramp N users over R seconds → enforce max duration T seconds
+```
+All values (`N`, `R`, `T`) are configurable via `application.properties`.
 
-OWNER library integration for typed property access:
-- Centralized configuration from `application.properties`
-- Type-safe property access
-- Default value support
+---
 
-## Running Simulations
+## Configuration Reference
 
-### Simple Booking Test
+All properties live in `src/test/resources/application.properties`.
+
+| Property | Default | Description |
+|---|---|---|
+| `booking.api.base.url` | `https://restful-booker.herokuapp.com` | Target API base URL |
+| `booking.api.users` | `5` | Number of virtual users to inject |
+| `booking.api.ramp.duration.seconds` | `10` | Duration of the ramp-up phase |
+| `booking.api.test.duration.seconds` | `20` | Maximum total test duration |
+| `booking.api.think.time.seconds` | `2` | Pause between scenario steps |
+| `booking.api.auth.username` | `admin` | Username for `/auth` requests |
+| `booking.api.auth.password` | `password123` | Password for `/auth` requests |
+
+> **Note:** Credentials should be externalised via environment variables in CI/CD pipelines rather than committed to version control.
+
+---
+
+## Running Tests
+
+### Smoke Test
 ```bash
 mvn gatling:test -Dgatling.simulationClass=simulation.restfulbooker.BookingSimulation
 ```
 
-### Full Booking Test
+### Full Load Test
 ```bash
 mvn gatling:test -Dgatling.simulationClass=simulation.restfulbooker.BookingSimulationFullTest
 ```
 
-### Generate Consolidated Performance Report
-After running any simulation, generate a consolidated HTML report from actual test metrics:
+### Override load parameters at runtime
+```bash
+mvn gatling:test \
+  -Dgatling.simulationClass=simulation.restfulbooker.BookingSimulationFullTest \
+  -Dbooking.api.users=20 \
+  -Dbooking.api.ramp.duration.seconds=30 \
+  -Dbooking.api.test.duration.seconds=120
+```
 
+### Generate Consolidated Report
 ```bash
 mvn exec:java@generate-report
 ```
 
-The report will be generated at `target/gatling/consolidated-report.html` and include:
-- **Real-time metrics** extracted from the latest simulation run
-- **Per-request breakdown** with individual endpoint performance
-- **Success/failure analysis** with detailed statistics
-- **Professional visualization** with responsive design
+The report is written to `target/gatling/consolidated-report.html`.
 
-## Report Generation Architecture
+---
 
-### Metrics Collection
-The report generation system automatically:
-1. Reads `target/gatling/lastRun.txt` to identify the most recent test execution
-2. Parses `target/gatling/<simulation-dir>/js/stats.js` which contains raw Gatling metrics
-3. Extracts comprehensive statistics including:
-   - Total, successful, and failed request counts
-   - Min/max/mean response times
-   - Response time percentiles (p50, p75, p95, p99)
-   - Throughput (requests per second)
-   - Per-endpoint performance breakdown
+## Report Generation
 
-### Output Location
-Consolidated HTML reports are placed in `target/gatling/consolidated-report.html` (replacing previous timestamped reports for a single consolidated view)
+The report generator runs as a separate Maven execution phase and produces a single consolidated HTML report from all simulation runs listed in `target/gatling/lastRun.txt`.
 
-### Data Sources
-All metrics are derived from actual Gatling simulation logs:
-- No hardcoded sample data
-- Real performance data from your test runs
-- Automatically updated after each simulation execution
+**Processing pipeline:**
 
-## Configuration
+1. Read `target/gatling/lastRun.txt` → discover run directories
+2. Parse `<run-dir>/js/stats.js` → extract raw Gatling metrics (total, ok, ko, percentiles, throughput)
+3. Parse `<run-dir>/simulation.log` → extract class name and assertion failures
+4. Render `simulation-report.ftl` via FreeMarker → write `consolidated-report.html`
 
-Edit `src/test/resources/application.properties` to customize test parameters:
+**Report contents:**
 
-```properties
-# Booking API Configuration
-booking.api.base.url=https://restful-booker.herokuapp.com
-booking.api.users=5
-booking.api.ramp.duration.seconds=10
-booking.api.test.duration.seconds=20
-booking.api.think.time.seconds=2
-booking.api.auth.username=admin
-booking.api.auth.password=password123
+- Overall pass/fail status across all simulations
+- Per-simulation response-time metrics: min, p50, p75, p95, p99, max, mean, std dev
+- Per-request breakdown with pass rate and response-time distribution
+- Assertion failure details extracted from simulation logs
+
+---
+
+## CI/CD Integration
+
+The recommended pipeline stage order:
+
 ```
+1. mvn compile
+2. mvn gatling:test (BookingSimulation — smoke gate)
+3. mvn gatling:test (BookingSimulationFullTest — load test)
+4. mvn exec:java@generate-report
+5. Publish consolidated-report.html as a build artefact
+```
+
+To fail the build on assertion failures, Gatling exits with a non-zero code when any assertion defined in the simulation does not pass. No additional configuration is required.
+
+---
 
 ## Best Practices
 
-1. **Reuse Scenarios**: Create scenarios in `scenario/` package for reuse across multiple simulations
-2. **Centralize Configuration**: All environment-specific configuration in `application.properties`
-3. **Thread-Safe Operations**: Use `TokenManager` for concurrent token management in multi-threaded tests
-4. **Clean Code**: Keep simulation classes focused on load test configuration only
-5. **Regular Reports**: Generate consolidated reports after each test run to track performance trends
+- **Keep simulations thin.** Load profiles (users, durations) belong in the simulation class. Scenario steps belong in `BookingScenarios`. Never mix them.
+- **Read config at field-declaration time.** Gatling calls `setUp()` during object construction, before `before()` is invoked. Config fields must be initialised before the instance initializer runs.
+- **Reset shared state in `before()`.** Call `TokenManager.getInstance().reset()` to prevent token state from leaking between test runs, especially in multi-simulation executions.
+- **One scenario, many simulations.** Define scenario chains once in `BookingScenarios` and reference them from multiple simulation classes with different injection profiles.
+- **Externalise credentials.** Pass `booking.api.auth.username` and `booking.api.auth.password` as environment variables in CI rather than storing them in `application.properties`.
+
+---
 
 ## Troubleshooting
 
-### Report Generation Issues
-- **No metrics in report**: Ensure a simulation has been run before generating the report
-- **Report not found**: Check that `target/gatling/consolidated-report.html` exists after running `mvn exec:java@generate-report`
-
-### Authentication Issues
-- **Token failures**: Verify credentials in `application.properties` match your test environment
-- **401/403 errors**: Check token expiration time in `TokenManager` class
-
-### Performance Test Issues
-- **Slow response times**: Check target API availability and network conditions
-- **High failure rates**: Review API error responses in Gatling HTML report at `target/gatling/<simulation-dir>/index.html`
-
-
+| Symptom | Cause | Fix |
+|---|---|---|
+| Report shows `–` for all metrics | `js/stats.js` was not found or could not be parsed | Confirm a simulation ran successfully and `target/gatling/<run-dir>/js/stats.js` exists |
+| Start time shows wrong date | Gatling folder suffix is `yyyyMMddHHmmssSSS`, not epoch-ms | Ensure `ReportUtils.parseStartTime()` uses `DateTimeFormatter.ofPattern("yyyyMMddHHmmssSSS")` |
+| Load test uses hardcoded defaults | Config was read in `before()` instead of at field-declaration time | Move all `CONFIG_PROPERTIES.*` calls to field initialisers |
+| `401` / `403` on delete requests | Auth token expired or `TokenManager` not reset between runs | Call `TokenManager.getInstance().reset()` in `before()` |
+| High failure rate under load | Target API rate limiting or network saturation | Reduce `booking.api.users` or increase `booking.api.think.time.seconds` |
