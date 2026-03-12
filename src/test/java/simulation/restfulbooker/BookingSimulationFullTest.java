@@ -15,16 +15,26 @@ import static io.gatling.javaapi.core.CoreDsl.*;
  *
  * <p>Scenario steps executed by each virtual user:
  * <ol>
- *   <li>GET  /booking          — retrieve all booking IDs</li>
- *   <li>POST /booking          — create a new booking</li>
- *   <li>GET  /booking/{id}     — retrieve the newly created booking</li>
- *   <li>POST /auth             — obtain an auth token</li>
+ *   <li>GET    /booking        — retrieve all booking IDs</li>
+ *   <li>POST   /booking        — create a new booking</li>
+ *   <li>GET    /booking/{id}   — retrieve the newly created booking</li>
+ *   <li>POST   /auth           — obtain an auth token</li>
  *   <li>DELETE /booking/{id}   — delete the booking using the auth token</li>
  * </ol>
  *
  * <p>A configurable think time is applied between steps to simulate realistic
  * user pacing. A 5-second quiet period precedes virtual-user injection to allow
  * the target system to reach a stable state.
+ *
+ * <p>The injection strategy is driven by the {@code -DinjectionType} Maven CLI
+ * parameter (default: {@code AT_ONCE}). Supported values:
+ * <ul>
+ *   <li>{@code AT_ONCE}  — injects all {@code userCount} users simultaneously</li>
+ *   <li>{@code RAMP}     — ramps {@code userCount} users linearly over
+ *                          {@code rampDuration} seconds</li>
+ *   <li>{@code CONSTANT} — sustains a constant arrival rate of {@code userCount}
+ *                          users/sec for {@code testDuration} seconds</li>
+ * </ul>
  *
  * <p>All load parameters are read from {@code application.properties} at
  * field-declaration time. This is intentional: Gatling calls {@code setUp()}
@@ -34,7 +44,16 @@ import static io.gatling.javaapi.core.CoreDsl.*;
  *
  * <p>Run with:
  * <pre>
+ *   # Default AT_ONCE injection
  *   mvn gatling:test -Dgatling.simulationClass=simulation.restfulbooker.BookingSimulationFullTest
+ *
+ *   # RAMP injection
+ *   mvn gatling:test -Dgatling.simulationClass=simulation.restfulbooker.BookingSimulationFullTest \
+ *       -DinjectionType=RAMP
+ *
+ *   # CONSTANT injection
+ *   mvn gatling:test -Dgatling.simulationClass=simulation.restfulbooker.BookingSimulationFullTest \
+ *       -DinjectionType=CONSTANT
  * </pre>
  */
 @Slf4j
@@ -53,12 +72,12 @@ public class BookingSimulationFullTest extends BaseSimulation {
 
     {
         setUp(
-                BookingScenarios.fullBookingScenario(authUsername, authPassword, thinkTime)
-                        .injectOpen(
-                                nothingFor(5),                          // stabilisation pause
-                                rampUsers(userCount).during(rampDuration)
-                        )
-                        .protocols(httpProtocol)
+                buildPopulation(
+                        BookingScenarios.fullBookingScenario(authUsername, authPassword, thinkTime),
+                        userCount,
+                        rampDuration,
+                        testDuration
+                ).protocols(httpProtocol)
         ).maxDuration(testDuration);
     }
 
@@ -71,7 +90,8 @@ public class BookingSimulationFullTest extends BaseSimulation {
     public void before() {
         super.before();
         TokenManager.getInstance().reset();
-        log.info("Load profile — users: {}, ramp: {}s, duration: {}s, think: {}s",
+        log.info("Load profile — injectionType: {}, users: {}, ramp: {}s, duration: {}s, think: {}s",
+                System.getProperty("injectionType", "AT_ONCE"),
                 userCount, rampDuration, testDuration, thinkTime);
     }
 }
